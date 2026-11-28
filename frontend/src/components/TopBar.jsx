@@ -40,11 +40,27 @@ function playNotificationChime() {
   }
 }
 
+function checkIsInstalled() {
+  if (typeof window === 'undefined') return false;
+  const standalone = Boolean(
+    window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      window.matchMedia?.('(display-mode: window-controls-overlay)')?.matches ||
+      window.navigator?.standalone === true
+  );
+  if (standalone) {
+    try {
+      localStorage.setItem('studio_tasks_pwa_installed', '1');
+    } catch {}
+  }
+  return Boolean(standalone || localStorage.getItem('studio_tasks_pwa_installed') === '1');
+}
+
 export default function TopBar() {
   const { session, activeTenant, switchTenant, logout } = useAuth();
   const [theme, setTheme] = useState(() => localStorage.getItem('studio_tasks_theme') || 'dark');
   const [installPrompt, setInstallPrompt] = useState(null);
-  const [pushState, setPushState] = useState('checking'); // 'unsupported' | 'prompt' | 'granted' | 'denied' | 'subscribing'
+  const [isAppInstalled, setIsAppInstalled] = useState(checkIsInstalled);
+  const [pushState, setPushState] = useState('checking'); // 'checking' | 'unsupported' | 'prompt' | 'granted' | 'denied' | 'subscribing'
 
   const syncPushSubscription = useCallback(
     async (requestPermission = false) => {
@@ -163,18 +179,38 @@ export default function TopBar() {
   }, [theme]);
 
   useEffect(() => {
+    const standaloneQuery = window.matchMedia?.('(display-mode: standalone)');
+    const onDisplayModeChange = (e) => {
+      if (e.matches) {
+        try {
+          localStorage.setItem('studio_tasks_pwa_installed', '1');
+        } catch {}
+        setIsAppInstalled(true);
+        setInstallPrompt(null);
+      }
+    };
     const onBeforeInstallPrompt = (e) => {
+      if (checkIsInstalled()) {
+        setIsAppInstalled(true);
+        return;
+      }
       e.preventDefault();
       setInstallPrompt(e);
     };
     const onAppInstalled = () => {
+      try {
+        localStorage.setItem('studio_tasks_pwa_installed', '1');
+      } catch {}
+      setIsAppInstalled(true);
       setInstallPrompt(null);
     };
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     window.addEventListener('appinstalled', onAppInstalled);
+    standaloneQuery?.addEventListener?.('change', onDisplayModeChange);
     return () => {
       window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
       window.removeEventListener('appinstalled', onAppInstalled);
+      standaloneQuery?.removeEventListener?.('change', onDisplayModeChange);
     };
   }, []);
 
@@ -183,6 +219,10 @@ export default function TopBar() {
     installPrompt.prompt();
     const { outcome } = await installPrompt.userChoice;
     if (outcome === 'accepted') {
+      try {
+        localStorage.setItem('studio_tasks_pwa_installed', '1');
+      } catch {}
+      setIsAppInstalled(true);
       setInstallPrompt(null);
     }
   };
@@ -232,7 +272,7 @@ export default function TopBar() {
             ← Exit Workspace
           </button>
         )}
-        {installPrompt && (
+        {installPrompt && !isAppInstalled && (
           <button
             type="button"
             className="btn btn-primary btn-sm"
@@ -242,27 +282,15 @@ export default function TopBar() {
             ⬇ Install App
           </button>
         )}
-        {pushState !== 'unsupported' && (
+        {(pushState === 'prompt' || pushState === 'subscribing') && (
           <button
             type="button"
-            className={`btn btn-sm ${pushState === 'granted' ? 'btn-ghost' : 'btn-teal'}`}
+            className="btn btn-sm btn-teal"
             onClick={handleEnableAlertsClick}
             disabled={pushState === 'subscribing'}
-            title={
-              pushState === 'granted'
-                ? 'Push notifications active — click to send a test notification with sound & vibration'
-                : pushState === 'denied'
-                  ? 'Notifications blocked in browser settings — allow notifications for this site to receive alerts'
-                  : 'Enable push notifications with sound & vibration for assigned tasks and 11:00 AM reminders'
-            }
+            title="Enable push notifications with sound & vibration for assigned tasks and 11:00 AM reminders"
           >
-            {pushState === 'granted'
-              ? '🔔 Alerts On'
-              : pushState === 'subscribing'
-                ? '🔔 Enabling…'
-                : pushState === 'denied'
-                  ? '🔕 Alerts Blocked'
-                  : '🔔 Enable Alerts'}
+            {pushState === 'subscribing' ? '🔔 Enabling…' : '🔔 Enable Alerts'}
           </button>
         )}
         <button
