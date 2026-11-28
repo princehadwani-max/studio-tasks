@@ -88,7 +88,7 @@ export default function ManagerDashboard() {
     setSubmitting(true);
     try {
       const { task, whatsapp } = await api.createTask(token, payload);
-      const isCompanyAdmin = ['super_admin', 'admin', 'MD'].includes(session.user.role);
+      const isCompanyAdmin = ['super_admin', 'admin', 'MD', 'manager'].includes(session.user.role);
       if (whatsapp?.sent) {
         setAssignSuccess(
           `${task.code} assigned to ${task.assignedTo.name} · Sent to WhatsApp immediately!`

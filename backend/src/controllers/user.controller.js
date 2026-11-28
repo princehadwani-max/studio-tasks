@@ -14,7 +14,7 @@ const ROLES = [
   'export_coordinator',
 ];
 
-const ADMIN_ROLES = ['super_admin', 'admin', 'MD'];
+const ADMIN_ROLES = ['super_admin', 'admin', 'MD', 'manager'];
 
 const ROLE_DEFAULT_LABEL = {
   super_admin: 'Super Admin',

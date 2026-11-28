@@ -392,7 +392,7 @@ export default function TeamPanel({
   const [busyId, setBusyId] = useState(null);
   const [rowError, setRowError] = useState({});
 
-  const isAdmin = ['super_admin', 'admin', 'MD'].includes(currentUserRole);
+  const isAdmin = ['super_admin', 'admin', 'MD', 'manager'].includes(currentUserRole);
   const active = team.filter((p) => p.active);
   const removed = team.filter((p) => !p.active);
 

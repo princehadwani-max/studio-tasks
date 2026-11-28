@@ -6,7 +6,7 @@ const {
   getWhatsAppStatus,
 } = require('../services/whatsapp');
 
-const WHATSAPP_ADMIN_ROLES = ['super_admin', 'admin', 'MD'];
+const WHATSAPP_ADMIN_ROLES = ['super_admin', 'admin', 'MD', 'manager'];
 
 const router = express.Router();
 
