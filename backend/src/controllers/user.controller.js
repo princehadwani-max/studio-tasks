@@ -247,4 +247,80 @@ async function resetPassword(req, res) {
   }
 }
 
-module.exports = { listUsers, createUser, setActive, updatePhone, resetPassword };
+// Permanently delete a previously removed (active = false) user while preserving all task, remark, and activity logs.
+async function deleteUser(req, res) {
+  if (req.tenant?.features?.team_management === false && req.user.role !== 'super_admin') {
+    return res.status(403).json({ error: 'Team management is disabled for your company.' });
+  }
+
+  const targetId = Number(req.params.id);
+  if (targetId === req.user.id) {
+    return res.status(400).json({ error: "You can't delete your own account while signed in." });
+  }
+
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const existing = await client.query(
+      `SELECT id, name, role, role_label, active FROM users WHERE id = $1 AND company_id = $2`,
+      [targetId, req.tenantId]
+    );
+    if (existing.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Team member not found.' });
+    }
+    const target = existing.rows[0];
+
+    if (target.role === 'super_admin') {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'The platform Super Admin account cannot be deleted.' });
+    }
+
+    const isAdminOrMD = ADMIN_ROLES.includes(req.user.role);
+    if (ADMIN_ROLES.includes(target.role) && !isAdminOrMD) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'You do not have permission to delete this account.' });
+    }
+
+    if (target.active) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Remove/deactivate the team member before deleting permanently.' });
+    }
+
+    // Preserve user identity snapshots across historical tasks, activity feed, and remarks
+    await client.query(
+      `UPDATE tasks
+       SET assigned_to_name_snapshot = COALESCE(assigned_to_name_snapshot, $1),
+           assigned_to_role_snapshot = COALESCE(assigned_to_role_snapshot, $2)
+       WHERE assigned_to = $3 AND company_id = $4`,
+      [target.name, target.role_label, targetId, req.tenantId]
+    );
+    await client.query(
+      `UPDATE tasks
+       SET assigned_by_name_snapshot = COALESCE(assigned_by_name_snapshot, $1)
+       WHERE assigned_by = $2 AND company_id = $3`,
+      [target.name, targetId, req.tenantId]
+    );
+    await client.query(
+      `UPDATE task_remarks
+       SET author_name_snapshot = COALESCE(author_name_snapshot, $1),
+           author_role_snapshot = COALESCE(author_role_snapshot, $2)
+       WHERE user_id = $3 AND company_id = $4`,
+      [target.name, target.role_label, targetId, req.tenantId]
+    );
+
+    await client.query(`DELETE FROM users WHERE id = $1 AND company_id = $2`, [targetId, req.tenantId]);
+    await client.query('COMMIT');
+
+    return res.json({ deleted: true, id: target.id, name: target.name });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    return res.status(500).json({ error: 'Could not permanently delete that team member.' });
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = { listUsers, createUser, setActive, updatePhone, resetPassword, deleteUser };

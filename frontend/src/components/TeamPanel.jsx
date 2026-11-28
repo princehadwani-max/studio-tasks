@@ -388,6 +388,7 @@ export default function TeamPanel({
   onSetActive,
   onUpdatePhone,
   onResetPassword,
+  onDeleteUser,
 }) {
   const [busyId, setBusyId] = useState(null);
   const [rowError, setRowError] = useState({});
@@ -407,6 +408,22 @@ export default function TeamPanel({
     setRowError((prev) => ({ ...prev, [person.id]: '' }));
     try {
       await onSetActive(person.id, nextActive);
+    } catch (err) {
+      setRowError((prev) => ({ ...prev, [person.id]: err.message }));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handlePermanentDelete = async (person) => {
+    const ok = window.confirm(
+      `Permanently delete ${person.name}? Their login will be permanently deleted, while all past tasks, remarks, and activity logs will be kept.`
+    );
+    if (!ok) return;
+    setBusyId(person.id);
+    setRowError((prev) => ({ ...prev, [person.id]: '' }));
+    try {
+      await onDeleteUser(person.id);
     } catch (err) {
       setRowError((prev) => ({ ...prev, [person.id]: err.message }));
     } finally {
@@ -452,13 +469,43 @@ export default function TeamPanel({
               Remove
             </button>
           ) : (
-            <button
-              className="btn btn-teal btn-sm"
-              disabled={busyId === person.id || isProtectedAdmin}
-              onClick={() => handleToggleActive(person, true)}
-            >
-              Restore
-            </button>
+            <>
+              <button
+                className="btn btn-teal btn-sm"
+                disabled={busyId === person.id || isProtectedAdmin}
+                onClick={() => handleToggleActive(person, true)}
+              >
+                Restore
+              </button>
+              {onDeleteUser && !isProtectedAdmin && person.id !== currentUserId && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm btn-danger-icon"
+                  disabled={busyId === person.id}
+                  onClick={() => handlePermanentDelete(person)}
+                  title="Delete permanently (keeps task & activity logs)"
+                  aria-label={`Delete ${person.name} permanently`}
+                >
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polyline points="3 6 5 6 21 6" />
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                    <path d="M10 11v6" />
+                    <path d="M14 11v6" />
+                    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                  </svg>
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>

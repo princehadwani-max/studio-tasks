@@ -74,6 +74,15 @@ CREATE TABLE IF NOT EXISTS tasks (
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS company_id INTEGER NOT NULL DEFAULT 1 REFERENCES companies(id) ON DELETE CASCADE;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reminder_interval_days INTEGER;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS last_reminder_sent_date DATE;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS assigned_to_name_snapshot VARCHAR(100);
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS assigned_to_role_snapshot VARCHAR(50);
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS assigned_by_name_snapshot VARCHAR(100);
+ALTER TABLE tasks ALTER COLUMN assigned_to DROP NOT NULL;
+ALTER TABLE tasks ALTER COLUMN assigned_by DROP NOT NULL;
+ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_assigned_to_fkey;
+ALTER TABLE tasks ADD CONSTRAINT tasks_assigned_to_fkey FOREIGN KEY (assigned_to) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_assigned_by_fkey;
+ALTER TABLE tasks ADD CONSTRAINT tasks_assigned_by_fkey FOREIGN KEY (assigned_by) REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_code_key;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_company_code ON tasks (company_id, code);
 CREATE INDEX IF NOT EXISTS idx_tasks_company_id ON tasks (company_id);
@@ -119,6 +128,11 @@ CREATE TABLE IF NOT EXISTS task_remarks (
 );
 
 ALTER TABLE task_remarks ADD COLUMN IF NOT EXISTS company_id INTEGER NOT NULL DEFAULT 1 REFERENCES companies(id) ON DELETE CASCADE;
+ALTER TABLE task_remarks ADD COLUMN IF NOT EXISTS author_name_snapshot VARCHAR(100);
+ALTER TABLE task_remarks ADD COLUMN IF NOT EXISTS author_role_snapshot VARCHAR(50);
+ALTER TABLE task_remarks ALTER COLUMN user_id DROP NOT NULL;
+ALTER TABLE task_remarks DROP CONSTRAINT IF EXISTS task_remarks_user_id_fkey;
+ALTER TABLE task_remarks ADD CONSTRAINT task_remarks_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS idx_task_remarks_task_id ON task_remarks (task_id, created_at);
 
 -- Web Push Notification device subscriptions per user

@@ -145,6 +145,11 @@ export default function ManagerDashboard() {
     await loadAll();
   };
 
+  const handleDeleteUser = async (id) => {
+    await api.deleteUser(token, id);
+    await loadAll();
+  };
+
   const handleUpdateTaskStatus = async (id, payload) => {
     setBusyTaskId(id);
     try {
@@ -283,7 +288,7 @@ export default function ManagerDashboard() {
         <main className="content">
           <div className="content-header">
             <div className="content-header-top">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+              <div className="content-header-title-row">
                 {tab !== 'saas' && sidebarCollapsed && (
                   <button
                     type="button"
@@ -294,52 +299,11 @@ export default function ManagerDashboard() {
                     » Team
                   </button>
                 )}
-                <div>
-                  <h1>
-                    {selectedUserId
-                      ? summary.find((p) => p.id === selectedUserId)?.name || 'Board'
-                      : "Today's board"}
-                  </h1>
-                  <div className="subtitle">
-                    {tasks.length} task{tasks.length === 1 ? '' : 's'}
-                    {carriedOverCount > 0 && (
-                      <>
-                        {' '}
-                        · <span style={{ color: 'var(--amber)' }}>{carriedOverCount} carried over</span>
-                      </>
-                    )}{' '}
-                    ·{' '}
-                    <span className="date-range-group">
-                      <span className="date-range-label">From</span>
-                      <input
-                        type="date"
-                        value={fromDate}
-                        max={toDate}
-                        onChange={(e) => handleFromDateChange(e.target.value)}
-                        aria-label="From date"
-                      />
-                      <span className="date-range-sep">→</span>
-                      <span className="date-range-label">To</span>
-                      <input
-                        type="date"
-                        value={toDate}
-                        min={fromDate}
-                        onChange={(e) => handleToDateChange(e.target.value)}
-                        aria-label="To date"
-                      />
-                      {(fromDate !== todayStr() || toDate !== todayStr()) && (
-                        <button
-                          type="button"
-                          className="date-range-reset"
-                          onClick={handleResetToday}
-                          title="Reset date range to today"
-                        >
-                          Today
-                        </button>
-                      )}
-                    </span>
-                  </div>
-                </div>
+                <h1>
+                  {selectedUserId
+                    ? summary.find((p) => p.id === selectedUserId)?.name || 'Board'
+                    : "Today's board"}
+                </h1>
               </div>
 
               {tenantFeatures.routines !== false && tab !== 'saas' && (
@@ -351,6 +315,48 @@ export default function ManagerDashboard() {
                   Routine Tasks
                 </button>
               )}
+
+              <div className="subtitle">
+                <span className="subtitle-stats">
+                  {tasks.length} task{tasks.length === 1 ? '' : 's'}
+                  {carriedOverCount > 0 && (
+                    <>
+                      {' '}
+                      · <span style={{ color: 'var(--amber)' }}>{carriedOverCount} carried over</span>
+                    </>
+                  )}
+                </span>
+                <span className="subtitle-sep">·</span>
+                <span className="date-range-group">
+                  <span className="date-range-label">From</span>
+                  <input
+                    type="date"
+                    value={fromDate}
+                    max={toDate}
+                    onChange={(e) => handleFromDateChange(e.target.value)}
+                    aria-label="From date"
+                  />
+                  <span className="date-range-sep">→</span>
+                  <span className="date-range-label">To</span>
+                  <input
+                    type="date"
+                    value={toDate}
+                    min={fromDate}
+                    onChange={(e) => handleToDateChange(e.target.value)}
+                    aria-label="To date"
+                  />
+                  {(fromDate !== todayStr() || toDate !== todayStr()) && (
+                    <button
+                      type="button"
+                      className="date-range-reset"
+                      onClick={handleResetToday}
+                      title="Reset date range to today"
+                    >
+                      Today
+                    </button>
+                  )}
+                </span>
+              </div>
             </div>
 
             <div className="tabs">
@@ -533,6 +539,7 @@ export default function ManagerDashboard() {
               onSetActive={handleSetActive}
               onUpdatePhone={handleUpdatePhone}
               onResetPassword={handleResetPassword}
+              onDeleteUser={handleDeleteUser}
             />
           )}
 

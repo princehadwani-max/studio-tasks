@@ -131,47 +131,8 @@ export default function EmployeeDashboard() {
         <main className="content" style={{ maxWidth: 1120, margin: '0 auto', width: '100%' }}>
           <div className="content-header">
             <div className="content-header-top">
-              <div>
+              <div className="content-header-title-row">
                 <h1>{isToday ? "Today's call sheet" : 'Call sheet'}</h1>
-                <div className="subtitle">
-                  {pendingTotal} pending · {inProgressTotal} in progress · {doneTotal} completed
-                  {carriedOverCount > 0 && (
-                    <>
-                      {' '}
-                      · <span style={{ color: 'var(--amber)' }}>{carriedOverCount} carried over</span>
-                    </>
-                  )}{' '}
-                  ·{' '}
-                  <span className="date-range-group">
-                    <span className="date-range-label">From</span>
-                    <input
-                      type="date"
-                      value={fromDate}
-                      max={toDate}
-                      onChange={(e) => handleFromDateChange(e.target.value)}
-                      aria-label="From date"
-                    />
-                    <span className="date-range-sep">→</span>
-                    <span className="date-range-label">To</span>
-                    <input
-                      type="date"
-                      value={toDate}
-                      min={fromDate}
-                      onChange={(e) => handleToDateChange(e.target.value)}
-                      aria-label="To date"
-                    />
-                    {!isToday && (
-                      <button
-                        type="button"
-                        className="date-range-reset"
-                        onClick={handleResetToday}
-                        title="Reset date range to today"
-                      >
-                        Today
-                      </button>
-                    )}
-                  </span>
-                </div>
               </div>
 
               {tenantFeatures.routines !== false && (
@@ -183,6 +144,48 @@ export default function EmployeeDashboard() {
                   Routine Tasks
                 </button>
               )}
+
+              <div className="subtitle">
+                <span className="subtitle-stats">
+                  {pendingTotal} pending · {inProgressTotal} in progress · {doneTotal} completed
+                  {carriedOverCount > 0 && (
+                    <>
+                      {' '}
+                      · <span style={{ color: 'var(--amber)' }}>{carriedOverCount} carried over</span>
+                    </>
+                  )}
+                </span>
+                <span className="subtitle-sep">·</span>
+                <span className="date-range-group">
+                  <span className="date-range-label">From</span>
+                  <input
+                    type="date"
+                    value={fromDate}
+                    max={toDate}
+                    onChange={(e) => handleFromDateChange(e.target.value)}
+                    aria-label="From date"
+                  />
+                  <span className="date-range-sep">→</span>
+                  <span className="date-range-label">To</span>
+                  <input
+                    type="date"
+                    value={toDate}
+                    min={fromDate}
+                    onChange={(e) => handleToDateChange(e.target.value)}
+                    aria-label="To date"
+                  />
+                  {!isToday && (
+                    <button
+                      type="button"
+                      className="date-range-reset"
+                      onClick={handleResetToday}
+                      title="Reset date range to today"
+                    >
+                      Today
+                    </button>
+                  )}
+                </span>
+              </div>
             </div>
           </div>
 

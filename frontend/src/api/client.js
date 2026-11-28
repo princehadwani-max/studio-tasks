@@ -87,6 +87,7 @@ export const api = {
     request(`/users/${id}/phone`, { method: 'PATCH', body: { phone }, token }),
   resetPassword: (token, id, password) =>
     request(`/users/${id}/password`, { method: 'PATCH', body: { password }, token }),
+  deleteUser: (token, id) => request(`/users/${id}`, { method: 'DELETE', token }),
   listRoutines: (token, { userId, frequency } = {}) => {
     const params = new URLSearchParams();
     if (userId) params.set('userId', userId);

@@ -12,8 +12,12 @@ const TASK_FIELDS = `
   t.id, t.code, t.title, t.description, t.task_date, t.status, t.priority,
   t.completion_note, t.reminder_interval_days, t.last_reminder_sent_date,
   t.created_at, t.updated_at, t.started_at, t.completed_at,
-  au.id AS assigned_to_id, au.name AS assigned_to_name, au.phone AS assigned_to_phone, au.role_label AS assigned_to_role_label,
-  ab.id AS assigned_by_id, ab.name AS assigned_by_name,
+  au.id AS assigned_to_id,
+  COALESCE(au.name, t.assigned_to_name_snapshot, 'Deleted Member') AS assigned_to_name,
+  COALESCE(au.phone, '') AS assigned_to_phone,
+  COALESCE(au.role_label, t.assigned_to_role_snapshot, 'Former Member') AS assigned_to_role_label,
+  ab.id AS assigned_by_id,
+  COALESCE(ab.name, t.assigned_by_name_snapshot, 'Deleted Member') AS assigned_by_name,
   COALESCE(
     (
       SELECT json_agg(
@@ -23,14 +27,14 @@ const TASK_FIELDS = `
           'createdAt', tr.created_at,
           'author', json_build_object(
             'id', ru.id,
-            'name', ru.name,
-            'roleLabel', ru.role_label
+            'name', COALESCE(ru.name, tr.author_name_snapshot, 'Deleted Member'),
+            'roleLabel', COALESCE(ru.role_label, tr.author_role_snapshot, 'Former Member')
           )
         )
         ORDER BY tr.created_at ASC
       )
       FROM task_remarks tr
-      JOIN users ru ON ru.id = tr.user_id
+      LEFT JOIN users ru ON ru.id = tr.user_id
       WHERE tr.task_id = t.id
     ),
     '[]'::json
@@ -39,8 +43,8 @@ const TASK_FIELDS = `
 
 const TASK_JOIN = `
   FROM tasks t
-  JOIN users au ON au.id = t.assigned_to
-  JOIN users ab ON ab.id = t.assigned_by
+  LEFT JOIN users au ON au.id = t.assigned_to
+  LEFT JOIN users ab ON ab.id = t.assigned_by
 `;
 
 function shapeTask(row) {
