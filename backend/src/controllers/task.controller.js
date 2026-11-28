@@ -165,9 +165,18 @@ async function createTask(req, res) {
   }
 }
 
+function resolveDateRange(query = {}) {
+  const fallback = query.date || new Date().toISOString().slice(0, 10);
+  const rawFrom = query.from || fallback;
+  const rawTo = query.to || fallback;
+  return rawFrom <= rawTo
+    ? { fromDate: rawFrom, toDate: rawTo }
+    : { fromDate: rawTo, toDate: rawFrom };
+}
+
 // List tasks scoped to the active company (req.tenantId).
 async function listTasks(req, res) {
-  const date = req.query.date || new Date().toISOString().slice(0, 10);
+  const { fromDate, toDate } = resolveDateRange(req.query);
   const requestedUserId = req.query.userId ? Number(req.query.userId) : null;
   const status = req.query.status || null;
 
@@ -176,11 +185,11 @@ async function listTasks(req, res) {
 
   const clauses = [
     `t.company_id = $1`,
-    `(t.task_date = $2
-        OR (t.task_date < $2 AND t.status != 'completed')
-        OR (t.status = 'completed' AND t.completed_at::date = $2))`,
+    `((t.task_date >= $2::date AND t.task_date <= $3::date)
+        OR (t.task_date < $2::date AND t.status != 'completed')
+        OR (t.status = 'completed' AND t.completed_at::date >= $2::date AND t.completed_at::date <= $3::date))`,
   ];
-  const params = [req.tenantId, date];
+  const params = [req.tenantId, fromDate, toDate];
 
   if (targetUserId) {
     params.push(targetUserId);
@@ -213,19 +222,21 @@ async function dailySummary(req, res) {
   if (!isDashboardUser) {
     return res.status(403).json({ error: 'Only an Admin, MD, or Manager can view the team summary.' });
   }
-  const date = req.query.date || new Date().toISOString().slice(0, 10);
+  const { fromDate, toDate } = resolveDateRange(req.query);
 
   try {
     const { rows } = await db.query(
       `SELECT u.id, u.name, u.phone, u.role, u.role_label,
-              COUNT(t.id) FILTER (WHERE t.status = 'pending' AND t.task_date <= $1) AS pending,
-              COUNT(t.id) FILTER (WHERE t.status = 'in_progress' AND t.task_date <= $1) AS in_progress,
+              COUNT(t.id) FILTER (WHERE t.status = 'pending' AND t.task_date <= $2::date) AS pending,
+              COUNT(t.id) FILTER (WHERE t.status = 'in_progress' AND t.task_date <= $2::date) AS in_progress,
               COUNT(t.id) FILTER (
-                WHERE t.status = 'completed' AND (t.completed_at::date = $1 OR t.task_date = $1)
+                WHERE t.status = 'completed'
+                  AND ((t.completed_at::date >= $1::date AND t.completed_at::date <= $2::date)
+                       OR (t.task_date >= $1::date AND t.task_date <= $2::date))
               ) AS completed
        FROM users u
        LEFT JOIN tasks t ON t.assigned_to = u.id AND t.company_id = u.company_id
-       WHERE u.company_id = $2 AND u.role NOT IN ('super_admin', 'admin') AND u.active = true
+       WHERE u.company_id = $3 AND u.role NOT IN ('super_admin', 'admin') AND u.active = true
        GROUP BY u.id
        ORDER BY CASE u.role
          WHEN 'MD' THEN 0
@@ -237,7 +248,7 @@ async function dailySummary(req, res) {
          WHEN 'designer' THEN 4
          ELSE 5
        END, u.name`,
-      [date, req.tenantId]
+      [fromDate, toDate, req.tenantId]
     );
 
     return res.json({
@@ -264,22 +275,22 @@ async function dailySummary(req, res) {
   }
 }
 
-// Chronological activity feed for a day scoped to req.tenantId.
+// Chronological activity feed for a date range scoped to req.tenantId.
 async function activityFeed(req, res) {
   const isDashboardUser = DASHBOARD_ROLES.includes(req.user.role);
   if (!isDashboardUser) {
     return res.status(403).json({ error: 'Only an Admin, MD, or Manager can view the activity feed.' });
   }
-  const date = req.query.date || new Date().toISOString().slice(0, 10);
+  const { fromDate, toDate } = resolveDateRange(req.query);
 
   try {
     const { rows } = await db.query(
       `SELECT ${TASK_FIELDS} ${TASK_JOIN}
-       WHERE t.company_id = $2
-         AND ((t.started_at IS NOT NULL AND t.started_at::date = $1)
-           OR (t.completed_at IS NOT NULL AND t.completed_at::date = $1))
+       WHERE t.company_id = $3
+         AND ((t.started_at IS NOT NULL AND t.started_at::date >= $1::date AND t.started_at::date <= $2::date)
+           OR (t.completed_at IS NOT NULL AND t.completed_at::date >= $1::date AND t.completed_at::date <= $2::date))
        ORDER BY COALESCE(t.completed_at, t.started_at) DESC`,
-      [date, req.tenantId]
+      [fromDate, toDate, req.tenantId]
     );
     return res.json({ activity: rows.map(shapeTask) });
   } catch (err) {

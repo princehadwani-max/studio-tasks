@@ -31,7 +31,8 @@ export default function ManagerDashboard() {
     team_management: true,
   };
 
-  const [date, setDate] = useState(todayStr());
+  const [fromDate, setFromDate] = useState(todayStr());
+  const [toDate, setToDate] = useState(todayStr());
   const [tab, setTab] = useState(isSuperAdmin && !activeTenant ? 'saas' : 'board');
   const [selectedUserId, setSelectedUserId] = useState(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -59,10 +60,11 @@ export default function ManagerDashboard() {
     }
     setLoading(true);
     try {
+      const range = { from: fromDate, to: toDate };
       const [summaryRes, tasksRes, activityRes, teamRes, routinesRes] = await Promise.all([
-        api.summary(token, date),
-        api.listTasks(token, { date, userId: selectedUserId || undefined }),
-        api.activity(token, date),
+        api.summary(token, range),
+        api.listTasks(token, { ...range, userId: selectedUserId || undefined }),
+        api.activity(token, range),
         api.listUsers(token),
         api.listRoutines(token, { userId: selectedUserId || undefined }),
       ]);
@@ -76,7 +78,7 @@ export default function ManagerDashboard() {
     } finally {
       setLoading(false);
     }
-  }, [token, date, selectedUserId, tenantId, inTenantWorkspace]);
+  }, [token, fromDate, toDate, selectedUserId, tenantId, inTenantWorkspace]);
 
   useEffect(() => {
     loadAll();
@@ -205,11 +207,29 @@ export default function ManagerDashboard() {
     );
   });
 
+  const handleFromDateChange = (nextFrom) => {
+    if (!nextFrom) return;
+    setFromDate(nextFrom);
+    if (nextFrom > toDate) setToDate(nextFrom);
+  };
+
+  const handleToDateChange = (nextTo) => {
+    if (!nextTo) return;
+    setToDate(nextTo);
+    if (nextTo < fromDate) setFromDate(nextTo);
+  };
+
+  const handleResetToday = () => {
+    const t = todayStr();
+    setFromDate(t);
+    setToDate(t);
+  };
+
   const columnTasks = (statusKey) => filteredTasks.filter((t) => t.status === statusKey);
   const visibleTasks =
     statusFilter === 'all' ? filteredTasks : filteredTasks.filter((t) => t.status === statusFilter);
   const carriedOverCount = tasks.filter(
-    (t) => t.taskDate && t.taskDate.slice(0, 10) < date && t.status !== 'completed'
+    (t) => t.taskDate && t.taskDate.slice(0, 10) < fromDate && t.status !== 'completed'
   ).length;
 
   const counts = {
@@ -289,17 +309,35 @@ export default function ManagerDashboard() {
                       </>
                     )}{' '}
                     ·{' '}
-                    <input
-                      type="date"
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        color: 'var(--text-dim)',
-                        font: 'inherit',
-                      }}
-                    />
+                    <span className="date-range-group">
+                      <span className="date-range-label">From</span>
+                      <input
+                        type="date"
+                        value={fromDate}
+                        max={toDate}
+                        onChange={(e) => handleFromDateChange(e.target.value)}
+                        aria-label="From date"
+                      />
+                      <span className="date-range-sep">→</span>
+                      <span className="date-range-label">To</span>
+                      <input
+                        type="date"
+                        value={toDate}
+                        min={fromDate}
+                        onChange={(e) => handleToDateChange(e.target.value)}
+                        aria-label="To date"
+                      />
+                      {(fromDate !== todayStr() || toDate !== todayStr()) && (
+                        <button
+                          type="button"
+                          className="date-range-reset"
+                          onClick={handleResetToday}
+                          title="Reset date range to today"
+                        >
+                          Today
+                        </button>
+                      )}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -426,7 +464,7 @@ export default function ManagerDashboard() {
                       busy={busyTaskId === t.id}
                       onDelete={handleDeleteTask}
                       deleting={deletingId === t.id}
-                      viewingDate={date}
+                      viewingDate={fromDate}
                     />
                   ))}
                 </div>
@@ -459,7 +497,7 @@ export default function ManagerDashboard() {
                               busy={busyTaskId === t.id}
                               onDelete={handleDeleteTask}
                               deleting={deletingId === t.id}
-                              viewingDate={date}
+                              viewingDate={fromDate}
                             />
                           ))}
                         </div>

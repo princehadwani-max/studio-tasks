@@ -36,16 +36,44 @@ export const api = {
     }),
   me: (token) => request('/auth/me', { token }),
   listUsers: (token) => request('/users', { token }),
-  listTasks: (token, { date, userId, status } = {}) => {
+  listTasks: (token, { date, from, to, userId, status } = {}) => {
     const params = new URLSearchParams();
-    if (date) params.set('date', date);
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    if (date && !from && !to) params.set('date', date);
     if (userId) params.set('userId', userId);
     if (status) params.set('status', status);
     const qs = params.toString();
     return request(`/tasks${qs ? `?${qs}` : ''}`, { token });
   },
-  summary: (token, date) => request(`/tasks/summary${date ? `?date=${date}` : ''}`, { token }),
-  activity: (token, date) => request(`/tasks/activity${date ? `?date=${date}` : ''}`, { token }),
+  summary: (token, dateOrRange) => {
+    const params = new URLSearchParams();
+    if (typeof dateOrRange === 'string' && dateOrRange) {
+      params.set('date', dateOrRange);
+    } else if (dateOrRange && typeof dateOrRange === 'object') {
+      if (dateOrRange.from) params.set('from', dateOrRange.from);
+      if (dateOrRange.to) params.set('to', dateOrRange.to);
+      if (dateOrRange.date && !dateOrRange.from && !dateOrRange.to) {
+        params.set('date', dateOrRange.date);
+      }
+    }
+    const qs = params.toString();
+    return request(`/tasks/summary${qs ? `?${qs}` : ''}`, { token });
+  },
+  activity: (token, dateOrRange) => {
+    const params = new URLSearchParams();
+    if (typeof dateOrRange === 'string' && dateOrRange) {
+      params.set('date', dateOrRange);
+    } else if (dateOrRange && typeof dateOrRange === 'object') {
+      if (dateOrRange.from) params.set('from', dateOrRange.from);
+      if (dateOrRange.to) params.set('to', dateOrRange.to);
+      if (dateOrRange.date && !dateOrRange.from && !dateOrRange.to) {
+        params.set('date', dateOrRange.date);
+      }
+    }
+    const qs = params.toString();
+    return request(`/tasks/activity${qs ? `?${qs}` : ''}`, { token });
+  },
   createTask: (token, payload) => request('/tasks', { method: 'POST', body: payload, token }),
   updateStatus: (token, id, payload) =>
     request(`/tasks/${id}/status`, { method: 'PATCH', body: payload, token }),

@@ -23,7 +23,8 @@ export default function EmployeeDashboard() {
     team_management: true,
   };
 
-  const [date, setDate] = useState(todayStr());
+  const [fromDate, setFromDate] = useState(todayStr());
+  const [toDate, setToDate] = useState(todayStr());
   const [tasks, setTasks] = useState([]);
   const [routines, setRoutines] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -37,7 +38,7 @@ export default function EmployeeDashboard() {
     setLoading(true);
     try {
       const [tasksRes, routinesRes] = await Promise.all([
-        api.listTasks(token, { date }),
+        api.listTasks(token, { from: fromDate, to: toDate }),
         api.listRoutines(token),
       ]);
       setTasks(tasksRes.tasks);
@@ -47,7 +48,7 @@ export default function EmployeeDashboard() {
     } finally {
       setLoading(false);
     }
-  }, [token, date]);
+  }, [token, fromDate, toDate]);
 
   useEffect(() => {
     load();
@@ -90,12 +91,30 @@ export default function EmployeeDashboard() {
   const visibleTasks =
     statusFilter === 'all' ? filteredTasks : filteredTasks.filter((t) => t.status === statusFilter);
 
+  const handleFromDateChange = (nextFrom) => {
+    if (!nextFrom) return;
+    setFromDate(nextFrom);
+    if (nextFrom > toDate) setToDate(nextFrom);
+  };
+
+  const handleToDateChange = (nextTo) => {
+    if (!nextTo) return;
+    setToDate(nextTo);
+    if (nextTo < fromDate) setFromDate(nextTo);
+  };
+
+  const handleResetToday = () => {
+    const t = todayStr();
+    setFromDate(t);
+    setToDate(t);
+  };
+
   const pendingTotal = tasks.filter((t) => t.status === 'pending').length;
   const inProgressTotal = tasks.filter((t) => t.status === 'in_progress').length;
   const doneTotal = tasks.filter((t) => t.status === 'completed').length;
-  const isToday = date === todayStr();
+  const isToday = fromDate === todayStr() && toDate === todayStr();
   const carriedOverCount = tasks.filter(
-    (t) => t.status !== 'completed' && t.taskDate && t.taskDate.slice(0, 10) < date
+    (t) => t.status !== 'completed' && t.taskDate && t.taskDate.slice(0, 10) < fromDate
   ).length;
 
   const counts = {
@@ -123,17 +142,35 @@ export default function EmployeeDashboard() {
                     </>
                   )}{' '}
                   ·{' '}
-                  <input
-                    type="date"
-                    value={date}
-                    onChange={(e) => setDate(e.target.value)}
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--text-dim)',
-                      font: 'inherit',
-                    }}
-                  />
+                  <span className="date-range-group">
+                    <span className="date-range-label">From</span>
+                    <input
+                      type="date"
+                      value={fromDate}
+                      max={toDate}
+                      onChange={(e) => handleFromDateChange(e.target.value)}
+                      aria-label="From date"
+                    />
+                    <span className="date-range-sep">→</span>
+                    <span className="date-range-label">To</span>
+                    <input
+                      type="date"
+                      value={toDate}
+                      min={fromDate}
+                      onChange={(e) => handleToDateChange(e.target.value)}
+                      aria-label="To date"
+                    />
+                    {!isToday && (
+                      <button
+                        type="button"
+                        className="date-range-reset"
+                        onClick={handleResetToday}
+                        title="Reset date range to today"
+                      >
+                        Today
+                      </button>
+                    )}
+                  </span>
                 </div>
               </div>
 
@@ -247,7 +284,7 @@ export default function EmployeeDashboard() {
                       onUpdateStatus={handleUpdate}
                       onAddRemark={tenantFeatures.remarks !== false ? handleAddRemark : undefined}
                       busy={busyId === t.id}
-                      viewingDate={date}
+                      viewingDate={fromDate}
                     />
                   ))}
                 </div>
@@ -277,7 +314,7 @@ export default function EmployeeDashboard() {
                               onUpdateStatus={handleUpdate}
                               onAddRemark={tenantFeatures.remarks !== false ? handleAddRemark : undefined}
                               busy={busyId === t.id}
-                              viewingDate={date}
+                              viewingDate={fromDate}
                             />
                           ))}
                         </div>
