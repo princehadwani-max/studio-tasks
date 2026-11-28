@@ -13,7 +13,7 @@ async function requireAuth(req, res, next) {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
 
     // Super Admin (Prince) is platform-wide and not bound to any single tenant
-    if (payload.username === 'prince' || payload.role === 'super_admin') {
+    if (payload.role === 'super_admin' || (payload.username === 'prince' && !payload.companyId)) {
       payload.role = 'super_admin';
       payload.role_label = 'Super Admin';
       payload.companyId = null;

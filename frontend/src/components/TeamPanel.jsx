@@ -467,7 +467,7 @@ export default function TeamPanel({
 
   return (
     <div>
-      {whatsappEnabled && <WhatsAppConnectionCard token={token} companyName={companyName} />}
+      {whatsappEnabled && isAdmin && <WhatsAppConnectionCard token={token} companyName={companyName} />}
       <AddPersonForm onCreate={onCreate} isAdmin={isAdmin} />
 
       <h3 style={{ margin: '22px 0 12px' }}>On the team</h3>

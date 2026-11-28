@@ -42,7 +42,10 @@ ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (
 );
 
 -- Promote Prince to Ultimate Super Admin detached from any specific tenant (company_id = NULL)
-UPDATE users SET role = 'super_admin', role_label = 'Super Admin', company_id = NULL WHERE username = 'prince';
+UPDATE users
+SET role = 'super_admin', role_label = 'Super Admin', company_id = NULL
+WHERE username = 'prince'
+  AND (role = 'super_admin' OR NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.role = 'super_admin'));
 
 -- Scope username uniqueness per company (using COALESCE(company_id, 0) for platform-level super_admin)
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_username_key;
@@ -130,3 +133,14 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user_id ON push_subscriptions (user_id);
+
+-- Persistent multi-tenant WhatsApp (Baileys) auth state & Signal keys in PostgreSQL
+CREATE TABLE IF NOT EXISTS whatsapp_sessions (
+  company_id INTEGER      NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  key_id     VARCHAR(180) NOT NULL,
+  data_json  TEXT         NOT NULL,
+  updated_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (company_id, key_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_whatsapp_sessions_company_id ON whatsapp_sessions (company_id);

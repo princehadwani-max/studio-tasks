@@ -1,94 +1,8 @@
-const path = require('path');
-const os = require('os');
-const fs = require('fs');
+const db = require('../db');
 
-function resolveWritableAuthBaseDir() {
-  const candidates = [
-    path.join(os.homedir(), '.studio_tasks_whatsapp_auth'),
-    path.join(os.tmpdir(), '.studio_tasks_whatsapp_auth'),
-  ];
-  for (const dir of candidates) {
-    try {
-      fs.mkdirSync(dir, { recursive: true });
-      fs.accessSync(dir, fs.constants.W_OK);
-      return dir;
-    } catch {}
-  }
-  return path.join(os.tmpdir(), '.studio_tasks_whatsapp_auth');
-}
-
-const BASE_AUTH_DIR = resolveWritableAuthBaseDir();
-
-// Per-tenant WhatsApp session map:
-// Map<number, { sock, status, qrDataUrl, connectedPhone, lastError, initializing, reconnectTimer }>
+// Per-tenant runtime WhatsApp socket state:
+// Map<number, { sock, status, qrDataUrl, connectedPhone, lastError, initializing, initPromise, reconnectTimer, flushAuth }>
 const tenantSessions = new Map();
-
-function getTenantAuthDir(tenantId) {
-  return path.join(BASE_AUTH_DIR, `company_${Number(tenantId) || 1}`);
-}
-
-function hasValidSavedPairing(authDir) {
-  try {
-    const credsPath = path.join(authDir, 'creds.json');
-    if (!fs.existsSync(credsPath)) return false;
-    const raw = JSON.parse(fs.readFileSync(credsPath, 'utf8'));
-    return Boolean(raw && raw.me && raw.me.id);
-  } catch {
-    return false;
-  }
-}
-
-// Migrate any legacy root-level auth files into company_1 once so existing linked session isn't lost
-function migrateLegacyAuthIfNeeded() {
-  try {
-    const legacyCreds = path.join(BASE_AUTH_DIR, 'creds.json');
-    const company1Dir = getTenantAuthDir(1);
-    if (fs.existsSync(legacyCreds) && !fs.existsSync(path.join(company1Dir, 'creds.json'))) {
-      fs.mkdirSync(company1Dir, { recursive: true });
-      for (const entry of fs.readdirSync(BASE_AUTH_DIR)) {
-        if (entry.startsWith('company_')) continue;
-        const src = path.join(BASE_AUTH_DIR, entry);
-        const dest = path.join(company1Dir, entry);
-        if (fs.statSync(src).isFile()) {
-          fs.renameSync(src, dest);
-        }
-      }
-    }
-  } catch (err) {
-    console.error('Legacy WhatsApp auth migration warning:', err.message);
-  }
-}
-
-function getOrCreateSessionState(tenantId) {
-  const id = Number(tenantId) || 1;
-  if (!tenantSessions.has(id)) {
-    tenantSessions.set(id, {
-      sock: null,
-      status: 'disconnected', // 'disconnected' | 'connecting' | 'qr_ready' | 'connected'
-      qrDataUrl: null,
-      connectedPhone: null,
-      lastError: null,
-      initializing: false,
-      reconnectTimer: null,
-    });
-  }
-  return tenantSessions.get(id);
-}
-
-function cleanupExistingSocket(session) {
-  if (session.reconnectTimer) {
-    clearTimeout(session.reconnectTimer);
-    session.reconnectTimer = null;
-  }
-  if (session.sock) {
-    try {
-      session.sock.ev.removeAllListeners('connection.update');
-      session.sock.ev.removeAllListeners('creds.update');
-      session.sock.end(undefined);
-    } catch {}
-    session.sock = null;
-  }
-}
 
 function normalizePhone(rawPhone) {
   if (!rawPhone) return '';
@@ -149,10 +63,222 @@ function buildWhatsAppUrl(rawPhone, message) {
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 }
 
-function getWhatsAppStatus(tenantId = 1) {
-  const session = getOrCreateSessionState(tenantId);
+function getOrCreateSessionState(tenantId) {
+  const id = Number(tenantId) || 1;
+  if (!tenantSessions.has(id)) {
+    tenantSessions.set(id, {
+      sock: null,
+      status: 'disconnected', // 'disconnected' | 'connecting' | 'qr_ready' | 'connected'
+      qrDataUrl: null,
+      connectedPhone: null,
+      lastError: null,
+      initializing: false,
+      initPromise: null,
+      reconnectingPromise: null,
+      reconnectTimer: null,
+      flushAuth: null,
+    });
+  }
+  return tenantSessions.get(id);
+}
+
+function cleanupExistingSocket(session) {
+  if (session.reconnectTimer) {
+    clearTimeout(session.reconnectTimer);
+    session.reconnectTimer = null;
+  }
+  if (session.sock) {
+    try {
+      session.sock.ev.removeAllListeners('connection.update');
+      session.sock.ev.removeAllListeners('creds.update');
+      session.sock.end(undefined);
+    } catch {}
+    session.sock = null;
+  }
+}
+
+function extractPhoneFromCreds(creds) {
+  const userJid = creds?.me?.id || '';
+  if (!userJid) return null;
+  return userJid.split(':')[0].split('@')[0] || 'Linked';
+}
+
+// Read saved pairing metadata directly from Neon PostgreSQL (works across all serverless instances)
+async function getSavedPairingFromDb(tenantId) {
+  const id = Number(tenantId) || 1;
+  try {
+    const { rows } = await db.query(
+      `SELECT data_json FROM whatsapp_sessions WHERE company_id = $1 AND key_id = 'creds'`,
+      [id]
+    );
+    if (rows.length === 0) return { paired: false, phone: null };
+    const parsed = JSON.parse(rows[0].data_json);
+    const phone = extractPhoneFromCreds(parsed);
+    return { paired: Boolean(parsed?.me?.id), phone };
+  } catch {
+    return { paired: false, phone: null };
+  }
+}
+
+async function clearSavedAuthFromDb(tenantId) {
+  const id = Number(tenantId) || 1;
+  try {
+    await db.query(`DELETE FROM whatsapp_sessions WHERE company_id = $1`, [id]);
+  } catch (err) {
+    console.error(`[Tenant ${id}] Failed clearing whatsapp_sessions:`, err.message);
+  }
+}
+
+// PostgreSQL-backed Baileys multi-key auth state with eager load & flushable writes for serverless
+async function usePostgresAuthState(tenantId, baileys) {
+  const id = Number(tenantId) || 1;
+  const { BufferJSON, initAuthCreds, proto } = baileys;
+  const memCache = new Map();
+  const pendingWrites = new Set();
+
+  const trackWrite = (promise) => {
+    const p = Promise.resolve(promise).catch((err) => {
+      console.error(`[Tenant ${id}] whatsapp_sessions write error:`, err.message);
+    });
+    pendingWrites.add(p);
+    p.finally(() => pendingWrites.delete(p));
+    return p;
+  };
+
+  const upsertKey = (keyId, value) => {
+    const serialized = JSON.stringify(value, BufferJSON.replacer);
+    memCache.set(keyId, serialized);
+    return trackWrite(
+      db.query(
+        `INSERT INTO whatsapp_sessions (company_id, key_id, data_json, updated_at)
+         VALUES ($1, $2, $3, NOW())
+         ON CONFLICT (company_id, key_id) DO UPDATE
+           SET data_json = EXCLUDED.data_json,
+               updated_at = NOW()`,
+        [id, keyId, serialized]
+      )
+    );
+  };
+
+  const deleteKey = (keyId) => {
+    memCache.delete(keyId);
+    return trackWrite(
+      db.query(`DELETE FROM whatsapp_sessions WHERE company_id = $1 AND key_id = $2`, [id, keyId])
+    );
+  };
+
+  // Preload all keys for this tenant in one round-trip
+  const { rows } = await db.query(
+    `SELECT key_id, data_json FROM whatsapp_sessions WHERE company_id = $1`,
+    [id]
+  );
+  for (const row of rows) {
+    memCache.set(row.key_id, row.data_json);
+  }
+
+  let creds;
+  if (memCache.has('creds')) {
+    try {
+      creds = JSON.parse(memCache.get('creds'), BufferJSON.reviver);
+    } catch {
+      creds = initAuthCreds();
+    }
+  } else {
+    creds = initAuthCreds();
+  }
+
+  const flushAuth = async () => {
+    while (pendingWrites.size > 0) {
+      await Promise.all([...pendingWrites]);
+    }
+  };
+
   return {
-    tenantId: Number(tenantId) || 1,
+    state: {
+      creds,
+      keys: {
+        get: async (type, ids) => {
+          const data = {};
+          for (const itemId of ids) {
+            const keyId = `${type}-${itemId}`;
+            const raw = memCache.get(keyId);
+            if (raw) {
+              let value = JSON.parse(raw, BufferJSON.reviver);
+              if (type === 'app-state-sync-key' && value) {
+                value = proto.Message.AppStateSyncKeyData.fromObject(value);
+              }
+              data[itemId] = value;
+            } else {
+              data[itemId] = null;
+            }
+          }
+          return data;
+        },
+        set: async (data) => {
+          const ops = [];
+          for (const category of Object.keys(data || {})) {
+            for (const itemId of Object.keys(data[category] || {})) {
+              const value = data[category][itemId];
+              const keyId = `${category}-${itemId}`;
+              ops.push(value ? upsertKey(keyId, value) : deleteKey(keyId));
+            }
+          }
+          await Promise.all(ops);
+        },
+      },
+    },
+    saveCreds: async () => upsertKey('creds', creds),
+    flushAuth,
+  };
+}
+
+async function getWhatsAppStatus(tenantId = 1) {
+  const id = Number(tenantId) || 1;
+  const session = getOrCreateSessionState(id);
+
+  // If a post-QR 515 handshake is currently completing, give it a moment to finish saving keys to Postgres
+  if (session.reconnectingPromise) {
+    await Promise.race([
+      session.reconnectingPromise,
+      new Promise((resolve) => setTimeout(resolve, 4000)),
+    ]);
+  }
+
+  // If this serverless instance has an active socket/QR state, return it
+  if (session.sock && session.status === 'connected') {
+    return {
+      tenantId: id,
+      status: 'connected',
+      qrDataUrl: null,
+      connectedPhone: session.connectedPhone,
+      error: session.lastError,
+    };
+  }
+
+  // Otherwise consult PostgreSQL so any serverless container sees the company's live pairing
+  const dbPairing = await getSavedPairingFromDb(id);
+  if (dbPairing.paired) {
+    session.status = 'connected';
+    session.qrDataUrl = null;
+    session.connectedPhone = dbPairing.phone;
+    session.lastError = null;
+
+    // Warm up socket in persistent Node environments without blocking HTTP poll
+    if (!process.env.VERCEL && !session.initializing && !session.sock) {
+      initWhatsAppClient(id, false).catch(() => {});
+    }
+
+    return {
+      tenantId: id,
+      status: 'connected',
+      qrDataUrl: null,
+      connectedPhone: dbPairing.phone,
+      error: null,
+    };
+  }
+
+  return {
+    tenantId: id,
     status: session.status,
     qrDataUrl: session.qrDataUrl,
     connectedPhone: session.connectedPhone,
@@ -160,153 +286,193 @@ function getWhatsAppStatus(tenantId = 1) {
   };
 }
 
-async function initWhatsAppClient(tenantId = 1, forceNew = false) {
+async function initWhatsAppClient(tenantId = 1, forceNew = false, forceReconnectSocket = false) {
   const id = Number(tenantId) || 1;
   const session = getOrCreateSessionState(id);
-  const authDir = getTenantAuthDir(id);
 
-  if (session.status === 'connected' && session.sock && !forceNew) {
+  if (session.status === 'connected' && session.sock && !forceNew && !forceReconnectSocket) {
     return getWhatsAppStatus(id);
   }
 
-  // If already QR-ready and user clicked Link WhatsApp again, return existing QR or force fresh one
-  if (forceNew) {
-    cleanupExistingSocket(session);
-    session.initializing = false;
-    session.qrDataUrl = null;
+  // Deduplicate concurrent init calls unless forcing fresh/reconnect
+  if (session.initPromise && !forceNew && !forceReconnectSocket) {
+    await session.initPromise;
+    return getWhatsAppStatus(id);
+  }
+
+  const runInit = async () => {
+    if (forceNew || forceReconnectSocket) {
+      cleanupExistingSocket(session);
+      session.qrDataUrl = null;
+      session.lastError = null;
+      if (forceNew) {
+        const dbPairing = await getSavedPairingFromDb(id);
+        if (!dbPairing.paired) {
+          await clearSavedAuthFromDb(id);
+        }
+      }
+    }
+
+    session.initializing = true;
+    if (session.status !== 'connected') {
+      session.status = 'connecting';
+    }
     session.lastError = null;
-    // Clear any incomplete/unpaired auth state so a fresh QR is guaranteed to generate
-    if (!hasValidSavedPairing(authDir)) {
-      try {
-        fs.rmSync(authDir, { recursive: true, force: true });
-      } catch {}
-    }
-  } else if (session.initializing) {
-    return getWhatsAppStatus(id);
-  }
 
-  session.initializing = true;
-  session.status = 'connecting';
-  session.lastError = null;
-
-  try {
-    const baileys = await import('@whiskeysockets/baileys');
-    const makeWASocket = baileys.default?.default || baileys.default || baileys.makeWASocket;
-    const { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = baileys;
-    const QRCode = require('qrcode');
-    const pino = require('pino');
-
-    if (!fs.existsSync(authDir)) {
-      fs.mkdirSync(authDir, { recursive: true });
-    }
-
-    const { state, saveCreds } = await useMultiFileAuthState(authDir);
-    let version;
     try {
-      const latest = await Promise.race([
-        fetchLatestBaileysVersion(),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('version_timeout')), 2500)),
-      ]);
-      version = latest?.version;
-    } catch {
-      version = undefined;
-    }
+      const baileys = await import('@whiskeysockets/baileys');
+      const makeWASocket = baileys.default?.default || baileys.default || baileys.makeWASocket;
+      const { DisconnectReason, fetchLatestBaileysVersion } = baileys;
+      const QRCode = require('qrcode');
+      const pino = require('pino');
 
-    const sock = makeWASocket({
-      version,
-      auth: state,
-      printQRInTerminal: false,
-      logger: pino({ level: 'silent' }),
-      browser: [`StudioTasks-${id}`, 'Chrome', '1.0.0'],
-      connectTimeoutMs: 20000,
-    });
+      const { state, saveCreds, flushAuth } = await usePostgresAuthState(id, baileys);
+      session.flushAuth = flushAuth;
 
-    session.sock = sock;
-    sock.ev.on('creds.update', saveCreds);
+      let version;
+      try {
+        const latest = await Promise.race([
+          fetchLatestBaileysVersion(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('version_timeout')), 2500)),
+        ]);
+        version = latest?.version;
+      } catch {
+        version = undefined;
+      }
 
-    // Wait up to 8 seconds for the initial QR code or 'open' event before resolving HTTP connect call
-    await new Promise((resolve) => {
-      let settled = false;
-      const finish = () => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve();
-        }
-      };
-      const timer = setTimeout(finish, 8000);
+      const sock = makeWASocket({
+        version,
+        auth: state,
+        printQRInTerminal: false,
+        logger: pino({ level: 'silent' }),
+        browser: [`StudioTasks-${id}`, 'Chrome', '1.0.0'],
+        connectTimeoutMs: 20000,
+        syncFullHistory: false,
+      });
 
-      sock.ev.on('connection.update', async (update) => {
-        if (session.sock !== sock) return; // Ignore events from a superseded socket
-        const { connection, lastDisconnect, qr } = update;
+      session.sock = sock;
 
-        if (qr) {
-          try {
-            session.qrDataUrl = await QRCode.toDataURL(qr, { margin: 2, width: 240 });
-            session.status = 'qr_ready';
-            session.lastError = null;
-            finish();
-          } catch (err) {
-            console.error(`[Tenant ${id}] QR generation failed:`, err.message);
-            session.lastError = 'Failed to generate QR image.';
-            finish();
-          }
-        }
-
-        if (connection === 'open') {
-          session.status = 'connected';
-          session.qrDataUrl = null;
-          session.lastError = null;
-          const userJid = sock?.user?.id || '';
-          session.connectedPhone = userJid.split(':')[0].split('@')[0] || 'Linked';
-          console.log(`✔ [Tenant ${id}] WhatsApp connected (${session.connectedPhone})`);
-          finish();
-        }
-
-        if (connection === 'close') {
-          const statusCode = lastDisconnect?.error?.output?.statusCode;
-          const loggedOut = statusCode === DisconnectReason.loggedOut;
-          const wasPaired = hasValidSavedPairing(authDir);
-
-          session.qrDataUrl = null;
-          session.connectedPhone = null;
-
-          if (loggedOut || !wasPaired) {
-            // Either explicitly logged out or an unpaired QR session closed/expired:
-            // wipe stale auth files so the next click on "Link WhatsApp" starts fresh
-            session.status = 'disconnected';
-            session.sock = null;
-            try {
-              fs.rmSync(authDir, { recursive: true, force: true });
-            } catch {}
-            finish();
-          } else {
-            // A previously paired session dropped connection: reconnect in background
-            session.status = 'connecting';
-            session.reconnectTimer = setTimeout(() => {
-              session.initializing = false;
-              initWhatsAppClient(id, false).catch(() => {});
-            }, 3000);
-            finish();
-          }
+      sock.ev.on('creds.update', async () => {
+        await saveCreds();
+        if (state.creds?.me?.id) {
+          session.connectedPhone = extractPhoneFromCreds(state.creds);
         }
       });
-    });
-  } catch (err) {
-    console.error(`[Tenant ${id}] WhatsApp client init error:`, err.message);
-    session.status = 'disconnected';
-    session.lastError = err.message || 'Could not initialize WhatsApp client.';
-  } finally {
-    session.initializing = false;
-  }
 
+      // Wait up to 9s for QR code, 'open', or immediate 515 restart after QR pairing
+      await new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve();
+          }
+        };
+        const timer = setTimeout(finish, 9000);
+
+        sock.ev.on('connection.update', async (update) => {
+          if (session.sock !== sock) return;
+          const { connection, lastDisconnect, qr } = update;
+
+          if (qr) {
+            try {
+              session.qrDataUrl = await QRCode.toDataURL(qr, { margin: 2, width: 240 });
+              session.status = 'qr_ready';
+              session.lastError = null;
+              finish();
+            } catch (err) {
+              console.error(`[Tenant ${id}] QR generation failed:`, err.message);
+              session.lastError = 'Failed to generate QR image.';
+              finish();
+            }
+          }
+
+          if (connection === 'open') {
+            await saveCreds();
+            await flushAuth();
+            session.status = 'connected';
+            session.qrDataUrl = null;
+            session.lastError = null;
+            const userJid = sock?.user?.id || '';
+            session.connectedPhone =
+              userJid.split(':')[0].split('@')[0] || extractPhoneFromCreds(state.creds) || 'Linked';
+            console.log(`✔ [Tenant ${id}] WhatsApp connected (${session.connectedPhone})`);
+            finish();
+          }
+
+          if (connection === 'close') {
+            await flushAuth();
+            const statusCode = lastDisconnect?.error?.output?.statusCode;
+            const loggedOut = statusCode === DisconnectReason.loggedOut; // 401
+            const restartRequired = statusCode === DisconnectReason.restartRequired; // 515 (standard post-QR handshake)
+            const hasPairing = Boolean(state.creds?.me?.id) || (await getSavedPairingFromDb(id)).paired;
+
+            session.qrDataUrl = null;
+
+            if (loggedOut) {
+              // Explicit unlink from phone or WhatsApp server revocation (401)
+              session.status = 'disconnected';
+              session.connectedPhone = null;
+              session.sock = null;
+              session.lastError = 'WhatsApp session logged out. Click Link WhatsApp to scan again.';
+              await clearSavedAuthFromDb(id);
+              finish();
+            } else if (restartRequired || hasPairing) {
+              // Standard post-QR 515 restart or transient drop on an already-paired session:
+              // NEVER wipe saved credentials! Reconnect cleanly in-place.
+              session.status = hasPairing ? 'connected' : 'connecting';
+              session.connectedPhone = extractPhoneFromCreds(state.creds);
+              session.sock = null;
+              if (restartRequired) {
+                const reconnectTask = Promise.resolve().then(() =>
+                  initWhatsAppClient(id, false, true).catch(() => {})
+                );
+                session.reconnectingPromise = reconnectTask;
+                reconnectTask.finally(() => {
+                  if (session.reconnectingPromise === reconnectTask) {
+                    session.reconnectingPromise = null;
+                  }
+                });
+              } else if (!process.env.VERCEL) {
+                session.reconnectTimer = setTimeout(() => {
+                  initWhatsAppClient(id, false, true).catch(() => {});
+                }, 2000);
+              }
+              finish();
+            } else {
+              // Unpaired QR timed out before anyone scanned it
+              session.status = 'disconnected';
+              session.connectedPhone = null;
+              session.sock = null;
+              await clearSavedAuthFromDb(id);
+              finish();
+            }
+          }
+        });
+      });
+
+      await flushAuth();
+    } catch (err) {
+      console.error(`[Tenant ${id}] WhatsApp client init error:`, err.message);
+      if (session.status !== 'connected') {
+        session.status = 'disconnected';
+      }
+      session.lastError = err.message || 'Could not initialize WhatsApp client.';
+    } finally {
+      session.initializing = false;
+      session.initPromise = null;
+    }
+  };
+
+  session.initPromise = runInit();
+  await session.initPromise;
   return getWhatsAppStatus(id);
 }
 
 async function disconnectWhatsAppClient(tenantId = 1) {
   const id = Number(tenantId) || 1;
   const session = getOrCreateSessionState(id);
-  const authDir = getTenantAuthDir(id);
 
   try {
     if (session.sock) {
@@ -314,41 +480,52 @@ async function disconnectWhatsAppClient(tenantId = 1) {
     }
   } finally {
     cleanupExistingSocket(session);
+    await clearSavedAuthFromDb(id);
     session.status = 'disconnected';
     session.qrDataUrl = null;
     session.connectedPhone = null;
     session.lastError = null;
     session.initializing = false;
-    try {
-      fs.rmSync(authDir, { recursive: true, force: true });
-    } catch {}
+    session.initPromise = null;
+    session.flushAuth = null;
   }
   return getWhatsAppStatus(id);
 }
 
-// Reconnect only tenants that already have a completed WhatsApp pairing on disk
+// Reconnect all tenants that already have a completed pairing in PostgreSQL (persistent servers)
 async function initAllSavedWhatsAppClients() {
-  migrateLegacyAuthIfNeeded();
-  if (!fs.existsSync(BASE_AUTH_DIR)) return;
-
   try {
-    const entries = fs.readdirSync(BASE_AUTH_DIR);
-    for (const entry of entries) {
-      if (!entry.startsWith('company_')) continue;
-      const tenantId = Number(entry.replace('company_', ''));
-      const authDir = path.join(BASE_AUTH_DIR, entry);
-      if (tenantId && hasValidSavedPairing(authDir)) {
-        initWhatsAppClient(tenantId, false).catch((err) =>
-          console.error(`[Tenant ${tenantId}] Auto-reconnect error:`, err.message)
-        );
-      }
+    const { rows } = await db.query(
+      `SELECT company_id, data_json FROM whatsapp_sessions WHERE key_id = 'creds'`
+    );
+    for (const row of rows) {
+      try {
+        const creds = JSON.parse(row.data_json);
+        if (creds?.me?.id) {
+          initWhatsAppClient(row.company_id, false).catch((err) =>
+            console.error(`[Tenant ${row.company_id}] Auto-reconnect error:`, err.message)
+          );
+        }
+      } catch {}
     }
   } catch (err) {
     console.error('WhatsApp saved sessions scan error:', err.message);
   }
 }
 
-// Send a WhatsApp message strictly using the specified tenant's linked session
+async function dispatchWithSocket(sock, phone, message) {
+  let targetJid = `${phone}@s.whatsapp.net`;
+  try {
+    const [result] = await sock.onWhatsApp(phone);
+    if (result?.exists && result?.jid) {
+      targetJid = result.jid;
+    }
+  } catch {}
+
+  await sock.sendMessage(targetJid, { text: message });
+}
+
+// Send a WhatsApp message strictly using the specified tenant's PostgreSQL-backed session
 async function sendWhatsAppNotification(tenantId, rawPhone, message) {
   const id = Number(tenantId) || 1;
   const phone = normalizePhone(rawPhone);
@@ -360,20 +537,46 @@ async function sendWhatsAppNotification(tenantId, rawPhone, message) {
 
   const session = getOrCreateSessionState(id);
 
+  // On cold serverless containers, restore the connected socket from Neon PostgreSQL on demand
+  if (!session.sock || session.status !== 'connected') {
+    const dbPairing = await getSavedPairingFromDb(id);
+    if (!dbPairing.paired) {
+      return { sent: false, provider: 'not_connected', tenantId: id, whatsappUrl };
+    }
+    await initWhatsAppClient(id, false);
+  }
+
+  const finishDelivery = async () => {
+    // Allow Signal ratchet acks / keys.set / creds.update to settle and flush to PostgreSQL
+    await new Promise((r) => setTimeout(r, 450));
+    if (typeof session.flushAuth === 'function') {
+      await session.flushAuth();
+    }
+    // In Vercel Serverless, release the transient WebSocket gracefully (without logout) after
+    // persisting updated Signal keys so future containers don't hit 440 connectionReplaced conflicts
+    if (process.env.VERCEL) {
+      cleanupExistingSocket(session);
+      session.status = 'disconnected';
+    }
+  };
+
   if (session.sock && session.status === 'connected') {
     try {
-      let targetJid = `${phone}@s.whatsapp.net`;
-      try {
-        const [result] = await session.sock.onWhatsApp(phone);
-        if (result?.exists && result?.jid) {
-          targetJid = result.jid;
-        }
-      } catch {}
-
-      await session.sock.sendMessage(targetJid, { text: message });
+      await dispatchWithSocket(session.sock, phone, message);
+      await finishDelivery();
       return { sent: true, provider: 'whatsapp_direct', tenantId: id, whatsappUrl };
     } catch (err) {
-      console.error(`[Tenant ${id}] Direct WhatsApp send error:`, err.message);
+      console.warn(`[Tenant ${id}] Stale WhatsApp socket, reconnecting once:`, err.message);
+      try {
+        await initWhatsAppClient(id, false, true);
+        if (session.sock && session.status === 'connected') {
+          await dispatchWithSocket(session.sock, phone, message);
+          await finishDelivery();
+          return { sent: true, provider: 'whatsapp_direct', tenantId: id, whatsappUrl };
+        }
+      } catch (retryErr) {
+        console.error(`[Tenant ${id}] WhatsApp retry send error:`, retryErr.message);
+      }
     }
   }
 

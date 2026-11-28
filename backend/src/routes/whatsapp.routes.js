@@ -6,16 +6,17 @@ const {
   getWhatsAppStatus,
 } = require('../services/whatsapp');
 
-const DASHBOARD_ROLES = ['super_admin', 'admin', 'MD', 'manager', 'sales manager', 'sales_manager'];
+const WHATSAPP_ADMIN_ROLES = ['super_admin', 'admin', 'MD'];
 
 const router = express.Router();
 
 router.use(requireAuth);
-router.use(requireRole(...DASHBOARD_ROLES));
+router.use(requireRole(...WHATSAPP_ADMIN_ROLES));
 
-router.get('/status', (req, res) => {
+router.get('/status', async (req, res) => {
+  const status = await getWhatsAppStatus(req.tenantId);
   return res.json({
-    ...getWhatsAppStatus(req.tenantId),
+    ...status,
     companyName: req.tenant?.name || 'Workspace',
   });
 });
