@@ -51,7 +51,7 @@ router.post('/unsubscribe', async (req, res) => {
 
 router.post('/test', async (req, res) => {
   const result = await sendPushToUser(req.user.id, {
-    title: '🔔 Studio Tasks Push Active',
+    title: '🔔 NexoTasks Push Active',
     body: `Hello ${req.user.name}, device push notifications with sound & vibration are active!`,
     tag: `test-${Date.now()}`,
     requireInteraction: false,

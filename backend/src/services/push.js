@@ -8,7 +8,7 @@ function cleanEnv(val) {
 
 const VAPID_PUBLIC_KEY = cleanEnv(process.env.VAPID_PUBLIC_KEY);
 const VAPID_PRIVATE_KEY = cleanEnv(process.env.VAPID_PRIVATE_KEY);
-const VAPID_SUBJECT = cleanEnv(process.env.VAPID_SUBJECT) || 'mailto:admin@studiotasks.com';
+const VAPID_SUBJECT = cleanEnv(process.env.VAPID_SUBJECT) || 'mailto:admin@nexolabss.com';
 
 let vapidConfigured = false;
 if (VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY) {
@@ -68,7 +68,7 @@ async function sendPushToUser(userId, payload) {
     if (rows.length === 0) return { sent: 0 };
 
     const message = JSON.stringify({
-      title: payload.title || 'Studio Tasks',
+      title: payload.title || 'NexoTasks',
       body: payload.body || '',
       tag: payload.tag || `task-${Date.now()}`,
       url: payload.url || '/',
@@ -202,7 +202,7 @@ async function checkAndSendDueTaskReminders(forceRun = false) {
       // Also send on WhatsApp if tenant has WhatsApp connected & enabled
       if (row.company_features?.whatsapp !== false && row.assignee_phone) {
         const waMsg = [
-          `⏰ *11:00 AM Task Reminder — ${row.company_name || 'Studio Tasks'}*`,
+          `⏰ *11:00 AM Task Reminder — ${row.company_name || 'NexoTasks'}*`,
           `Hello *${row.assignee_name}*, this is your ${interval}-day scheduled reminder for an open task:`,
           ``,
           `*Code:* ${row.code}`,

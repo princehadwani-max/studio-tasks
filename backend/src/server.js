@@ -62,7 +62,7 @@ app.use((req, res) => {
 
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, async () => {
-  console.log(`Studio Tasks API listening on port ${PORT}`);
+  console.log(`NexoTasks API listening on port ${PORT}`);
   if (!process.env.VERCEL) {
     initAllSavedWhatsAppClients().catch((err) =>
       console.error('WhatsApp auto-init error:', err.message)

@@ -246,10 +246,13 @@ export default function TopBar() {
   return (
     <header className="topbar">
       <div className="brand">
-        <div className="brand-logo-box">S</div>
-        <span className="brand-mark">
-          Studio<span>Tasks</span>
-        </span>
+        <img src="/icon.svg" alt="NexoTasks" className="brand-logo-img" />
+        <div className="brand-lockup">
+          <span className="brand-mark">
+            Nexo<span>Tasks</span>
+          </span>
+          <span className="brand-kicker">BY NEXOLABSS</span>
+        </div>
         {companyLabel ? (
           <span className="tenant-pill">
             {companyLabel} <small>@{companySlug}</small>
@@ -277,7 +280,7 @@ export default function TopBar() {
             type="button"
             className="btn btn-primary btn-sm"
             onClick={handleInstallClick}
-            title="Install Studio Tasks as an app on your device"
+            title="Install NexoTasks as an app on your device"
           >
             ⬇ Install App
           </button>

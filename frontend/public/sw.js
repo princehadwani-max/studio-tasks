@@ -1,9 +1,13 @@
-// Studio Tasks — Native Service Worker (Network-first, API-safe + Web Push Notifications)
-const CACHE_NAME = 'studio-tasks-v2';
+// NexoTasks by NexoLabss — Native Service Worker (Network-first, API-safe + Web Push Notifications)
+const CACHE_NAME = 'nexotasks-v3';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
+  '/favicon.ico',
+  '/favicon-16x16.png',
+  '/favicon-32x32.png',
+  '/apple-touch-icon.png',
   '/icon.svg',
   '/icon-192.png',
   '/icon-512.png',
@@ -60,9 +64,9 @@ self.addEventListener('fetch', (event) => {
 // OS / Device Web Push Notification Handler (Sound + Vibration)
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'Studio Tasks',
+    title: 'NexoTasks',
     body: 'You have a new task update.',
-    tag: 'studio-tasks-alert',
+    tag: 'nexotasks-alert',
     url: '/',
   };
 
@@ -78,7 +82,7 @@ self.addEventListener('push', (event) => {
     body: payload.body,
     icon: '/icon-192.png',
     badge: '/icon-192.png',
-    tag: payload.tag || `studio-task-${Date.now()}`,
+    tag: payload.tag || `nexotasks-${Date.now()}`,
     renotify: true,
     silent: false,
     requireInteraction: Boolean(payload.requireInteraction),
