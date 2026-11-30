@@ -17,8 +17,22 @@ const { startReminderScheduler } = require('./services/push');
 
 const app = express();
 
+const extraOrigins = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 const corsOptions = {
-  origin: process.env.CORS_ORIGIN,
+  origin: [
+    ...extraOrigins,
+    'https://studio-tasks-frontend.vercel.app',
+    'https://tasks.nexolabss.com',
+    'http://tasks.nexolabss.com',
+    /^https?:\/\/([a-zA-Z0-9-]+\.)?nexolabss\.com$/,
+    /^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$/,
+    /^http:\/\/localhost:\d+$/,
+    /^http:\/\/127\.0\.0\.1:\d+$/,
+  ],
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Company-Id'],
 };
